@@ -5,6 +5,27 @@
 
 import { assignHeadingIds, extractHeadings, formatHeadings, replaceHeadings } from './headings.js';
 import { extractProse, replaceProse } from './page-prose.js';
+import { verifyAccessJwt } from './access-jwt.js';
+
+// OGP 取得で読み込む本文の上限とリダイレクト回数
+const OGP_MAX_BYTES = 256 * 1024;
+const OGP_MAX_REDIRECTS = 3;
+
+// .astro のテンプレートに入れる文字列は、タグ・式として解釈されないようにエスケープする
+function escapeForAstro(value) {
+  const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '{': '&#123;', '}': '&#125;' };
+  return String(value ?? '').replace(/[&<>{}]/g, (ch) => entities[ch]);
+}
+
+// 属性値（"..."）に入れる場合は引用符もエスケープする
+function escapeAttrForAstro(value) {
+  return escapeForAstro(value).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+// フロントマターの JS 文字列リテラルに入れる値（改行・引用符・バックスラッシュを無害化）
+function escapeForJsString(value) {
+  return String(value ?? '').replace(/[\r\n]+/g, ' ').replace(/[\\'"`]/g, (ch) => `\\${ch}`).replace(/\$\{/g, '\\${');
+}
 
 // slug は GitHub 上のファイルパスに使うため、形式を固定する
 const SAFE_SLUG = /^[a-z0-9]+(?:[-_][a-z0-9]+)*$/;
@@ -60,8 +81,7 @@ async function callGitHub(path, env, options = {}) {
   const token = env.GITHUB_PAT || env.GITHUB_TOKEN || env.PAT || env.GITHUB_ACCESS_TOKEN;
 
   if (!token) {
-    const availableKeys = Object.keys(env).filter(k => k !== 'ASSETS');
-    throw new Error(`GITHUB_PAT is not configured in Worker environment variables. (Detected keys: [${availableKeys.join(', ')}])`);
+    throw new Error('GITHUB_PAT is not configured in Worker environment variables.');
   }
 
   const url = `https://api.github.com/repos/${owner}/${repo}${path}`;
@@ -321,7 +341,7 @@ ${headingsBlock}
 }
 
 function makeArticleTemplate({ title }) {
-  return `<h2 id="intro">本文</h2>\n\n<p>${title} の本文を書き始めます。</p>\n`;
+  return `<h2 id="intro">本文</h2>\n\n<p>${escapeForAstro(title)} の本文を書き始めます。</p>\n`;
 }
 
 function makePageTemplate(slug, hasThumb) {
@@ -377,24 +397,17 @@ if (!post) {
 `;
 }
 
-// OGP Fetcher in Cloudflare Worker
-async function fetchOgpData(rawUrl) {
-  let targetUrl;
-  try {
-    targetUrl = new URL(rawUrl);
-  } catch {
-    throw new Error('無効なURL形式です。');
-  }
-
+// SSRF対策: 全角数字や非標準IP、ローカルおよび内部IPへのアクセス抑止 (CVE-2026-105483 / CVE-2026-106072 対策)
+// リダイレクト先にも毎回適用する
+function assertPublicUrl(targetUrl) {
   if (targetUrl.protocol !== 'http:' && targetUrl.protocol !== 'https:') {
     throw new Error('HTTPまたはHTTPSプロトコルのみサポートしています。');
   }
 
-  // SSRF対策: 全角数字や非標準IP、ローカルおよび内部IPへのアクセス抑止 (CVE-2026-105483 / CVE-2026-106072 対策)
   const host = targetUrl.hostname.toLowerCase();
 
   // 1. 全角数字のチェック (CVE-2026-105483)
-  if (/[\uFF10-\uFF19]/.test(host)) {
+  if (/[０-９]/.test(host)) {
     throw new Error('無効なホスト名形式です。');
   }
 
@@ -403,6 +416,7 @@ async function fetchOgpData(rawUrl) {
     host === 'localhost' ||
     host === '127.0.0.1' ||
     host === '::1' ||
+    host.endsWith('.localhost') ||
     host.endsWith('.local') ||
     host.endsWith('.internal')
   ) {
@@ -421,23 +435,72 @@ async function fetchOgpData(rawUrl) {
       throw new Error('内部アドレスへのアクセスは禁止されています。');
     }
   }
+}
+
+// 本文を上限バイト数までだけ読み込む
+async function readTextLimited(response, maxBytes) {
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  while (total < maxBytes) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const room = maxBytes - total;
+    const part = value.length > room ? value.subarray(0, room) : value;
+    chunks.push(part);
+    total += part.length;
+  }
+  await reader.cancel().catch(() => {});
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return new TextDecoder('utf-8').decode(merged);
+}
+
+// OGP Fetcher in Cloudflare Worker
+async function fetchOgpData(rawUrl) {
+  let targetUrl;
+  try {
+    targetUrl = new URL(rawUrl);
+  } catch {
+    throw new Error('無効なURL形式です。');
+  }
 
   // CVE-2026-111497 (Brotli RCE) 対策: Accept-Encoding を明示
-  const response = await fetch(targetUrl.href, {
-    headers: {
-      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-      'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-      'Accept-Encoding': 'gzip, deflate'
-    },
-    signal: AbortSignal.timeout(6000),
-    redirect: 'follow',
-  });
+  // リダイレクトは手動で追跡し、各ホップで遷移先を再検査する
+  let response;
+  for (let hop = 0; ; hop += 1) {
+    assertPublicUrl(targetUrl);
+    response = await fetch(targetUrl.href, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Encoding': 'gzip, deflate'
+      },
+      signal: AbortSignal.timeout(6000),
+      redirect: 'manual',
+    });
+    if (response.status < 300 || response.status >= 400) break;
+    const location = response.headers.get('Location');
+    if (!location || hop >= OGP_MAX_REDIRECTS) {
+      throw new Error('リダイレクトが多すぎるか、遷移先が不正です。');
+    }
+    try {
+      targetUrl = new URL(location, targetUrl);
+    } catch {
+      throw new Error('リダイレクト先のURLが不正です。');
+    }
+  }
 
   if (!response.ok) {
     throw new Error(`サイトからの応答エラー (ステータス: ${response.status})`);
   }
 
-  const html = await response.text();
+  const html = await readTextLimited(response, OGP_MAX_BYTES);
 
   const getMeta = (propertyOrName) => {
     const escaped = propertyOrName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -546,20 +609,23 @@ function parseAstroPageMeta(filename, fileContent) {
 }
 
 function updateAstroPageTitle(raw, newTitle) {
+  const attrTitle = escapeAttrForAstro(newTitle);
+  const textTitle = escapeForAstro(newTitle);
+  const jsTitle = escapeForJsString(newTitle);
   let updated = raw;
   if (/<BaseLayout[^>]*\btitle=["'][^"']*["']/i.test(updated)) {
-    updated = updated.replace(/(<BaseLayout[^>]*\btitle=["'])([^"']*)(["'])/i, `$1${newTitle}$3`);
+    updated = updated.replace(/(<BaseLayout[^>]*\btitle=["'])([^"']*)(["'])/i, (_m, a, _b, c) => `${a}${attrTitle}${c}`);
   }
   const fmMatch = updated.match(/^---\r?\n([\s\S]*?)\r?\n---/);
   if (fmMatch) {
     let fm = fmMatch[1];
     if (/(title\s*[:=]\s*['"`])(.*)(['"`])/.test(fm)) {
-      fm = fm.replace(/(title\s*[:=]\s*['"`])(.*)(['"`])/, `$1${newTitle}$3`);
-      updated = updated.replace(/^---\r?\n([\s\S]*?)\r?\n---/, `---\n${fm}\n---`);
+      fm = fm.replace(/(title\s*[:=]\s*['"`])(.*)(['"`])/, (_m, a, _b, c) => `${a}${jsTitle}${c}`);
+      updated = updated.replace(/^---\r?\n([\s\S]*?)\r?\n---/, () => `---\n${fm}\n---`);
     }
   }
   if (/<h1[^>]*>([\s\S]*?)<\/h1>/i.test(updated)) {
-    updated = updated.replace(/(<h1[^>]*>)([\s\S]*?)(<\/h1>)/i, `$1${newTitle}$3`);
+    updated = updated.replace(/(<h1[^>]*>)([\s\S]*?)(<\/h1>)/i, (_m, a, _b, c) => `${a}${textTitle}${c}`);
   }
   return updated;
 }
@@ -567,6 +633,15 @@ function updateAstroPageTitle(raw, newTitle) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+
+    // Cloudflare Access の JWT を Worker 側でも検証する（未設定時は全リクエストを拒否）
+    const access = await verifyAccessJwt(request, env);
+    if (!access.ok) {
+      return new Response(
+        access.status === 503 ? 'Service Unavailable: Cloudflare Access is not configured' : 'Unauthorized',
+        { status: access.status, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } }
+      );
+    }
 
     if (isCrossSite(request, url)) {
       return new Response('Forbidden', { status: 403 });
@@ -578,12 +653,10 @@ export default {
     // 1. Health check & Diagnostics API
     if (url.pathname === '/api/health') {
       const token = env.GITHUB_PAT || env.GITHUB_TOKEN || env.PAT || env.GITHUB_ACCESS_TOKEN;
-      const availableKeys = Object.keys(env).filter(k => k !== 'ASSETS');
       return jsonResponse({
         status: 'ok',
         mode: 'cloudflare-worker',
         hasPat: Boolean(token),
-        detectedVariables: availableKeys,
         owner: env.GITHUB_OWNER || 'stellorbit',
         repo: env.GITHUB_REPO || 'stellorbitnet-ver2',
         branch: env.GITHUB_BRANCH || 'main',
@@ -822,13 +895,13 @@ export default {
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
-<BaseLayout title="${body.title}" description="${description}">
+<BaseLayout title="${escapeAttrForAstro(body.title)}" description="${escapeAttrForAstro(description)}">
 <div class="shell">
 <section class="content-panel">
 <div class="page-heading">
-<p class="eyebrow">${eyebrow}</p>
-<h1>${body.title}</h1>
-<p class="page-lead">${description}</p>
+<p class="eyebrow">${escapeForAstro(eyebrow)}</p>
+<h1>${escapeForAstro(body.title)}</h1>
+<p class="page-lead">${escapeForAstro(description)}</p>
 </div>
 
 <div class="prose">
@@ -1097,21 +1170,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
           let entry = metaFile.content.slice(range.start, range.end);
           if (body.title !== undefined) {
-            entry = entry.replace(/title:\s*['"]([\s\S]*?)['"],/, `title: ${JSON.stringify(body.title)},`);
+            entry = entry.replace(/title:\s*['"]([\s\S]*?)['"],/, () => `title: ${JSON.stringify(body.title)},`);
           }
           if (body.description !== undefined) {
-            entry = entry.replace(/description:\s*['"]([\s\S]*?)['"],/, `description: ${JSON.stringify(body.description)},`);
+            entry = entry.replace(/description:\s*['"]([\s\S]*?)['"],/, () => `description: ${JSON.stringify(body.description)},`);
           }
           if (body.date !== undefined) {
-            entry = entry.replace(/pubDate:\s*new Date\(['"]([^'"]+)['"]\)/, `pubDate: new Date(${JSON.stringify(body.date)})`);
+            entry = entry.replace(/pubDate:\s*new Date\(['"]([^'"]+)['"]\)/, () => `pubDate: new Date(${JSON.stringify(body.date)})`);
           }
           if (body.tags !== undefined) {
             const tagArr = Array.isArray(body.tags) ? body.tags : body.tags.split(',').map(t=>t.trim()).filter(Boolean);
-            entry = entry.replace(/tags:\s*\[([\s\S]*?)\]/, `tags: ${JSON.stringify(tagArr)}`);
+            entry = entry.replace(/tags:\s*\[([\s\S]*?)\]/, () => `tags: ${JSON.stringify(tagArr)}`);
           }
           if (body.categories !== undefined) {
             const catArr = Array.isArray(body.categories) ? body.categories : body.categories.split(',').map(c=>c.trim()).filter(Boolean);
-            entry = entry.replace(/categories:\s*\[([\s\S]*?)\]/, `categories: ${JSON.stringify(catArr)}`);
+            entry = entry.replace(/categories:\s*\[([\s\S]*?)\]/, () => `categories: ${JSON.stringify(catArr)}`);
           }
           if (body.draft !== undefined) {
             const isDraft = Boolean(body.draft);

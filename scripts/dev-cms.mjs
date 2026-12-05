@@ -311,21 +311,21 @@ async function updatePostMeta(slug, newData) {
   let entry = metaText.slice(range.start, range.end);
 
   if (newData.title !== undefined) {
-    entry = entry.replace(/title:\s*['"]([\s\S]*?)['"],/, `title: ${JSON.stringify(newData.title)},`);
+    entry = entry.replace(/title:\s*['"]([\s\S]*?)['"],/, () => `title: ${JSON.stringify(newData.title)},`);
   }
   if (newData.description !== undefined) {
-    entry = entry.replace(/description:\s*['"]([\s\S]*?)['"],/, `description: ${JSON.stringify(newData.description)},`);
+    entry = entry.replace(/description:\s*['"]([\s\S]*?)['"],/, () => `description: ${JSON.stringify(newData.description)},`);
   }
   if (newData.date !== undefined) {
-    entry = entry.replace(/pubDate:\s*new Date\(['"]([^'"]+)['"]\)/, `pubDate: new Date(${JSON.stringify(newData.date)})`);
+    entry = entry.replace(/pubDate:\s*new Date\(['"]([^'"]+)['"]\)/, () => `pubDate: new Date(${JSON.stringify(newData.date)})`);
   }
   if (newData.tags !== undefined) {
     const tagArr = Array.isArray(newData.tags) ? newData.tags : newData.tags.split(',').map(t=>t.trim()).filter(Boolean);
-    entry = entry.replace(/tags:\s*\[([\s\S]*?)\]/, `tags: ${JSON.stringify(tagArr)}`);
+    entry = entry.replace(/tags:\s*\[([\s\S]*?)\]/, () => `tags: ${JSON.stringify(tagArr)}`);
   }
   if (newData.categories !== undefined) {
     const catArr = Array.isArray(newData.categories) ? newData.categories : newData.categories.split(',').map(c=>c.trim()).filter(Boolean);
-    entry = entry.replace(/categories:\s*\[([\s\S]*?)\]/, `categories: ${JSON.stringify(catArr)}`);
+    entry = entry.replace(/categories:\s*\[([\s\S]*?)\]/, () => `categories: ${JSON.stringify(catArr)}`);
   }
   if (newData.draft !== undefined) {
     const isDraft = Boolean(newData.draft);
@@ -423,12 +423,14 @@ async function fetchOgpData(rawUrl) {
     throw new Error('無効なURL形式です。');
   }
 
-  if (targetUrl.protocol !== 'http:' && targetUrl.protocol !== 'https:') {
+  // リダイレクト先にも毎回適用する SSRF 検査
+  const assertPublicUrl = (checkUrl) => {
+  if (checkUrl.protocol !== 'http:' && checkUrl.protocol !== 'https:') {
     throw new Error('HTTPまたはHTTPSプロトコルのみサポートしています。');
   }
 
   // SSRF対策: 全角数字や非標準IP、ローカルおよび内部IPへのアクセス抑止 (CVE-2026-105483 / CVE-2026-106072 対策)
-  const host = targetUrl.hostname.toLowerCase();
+  const host = checkUrl.hostname.toLowerCase();
 
   // 1. 全角数字のチェック (CVE-2026-105483)
   if (/[\uFF10-\uFF19]/.test(host)) {
@@ -440,6 +442,7 @@ async function fetchOgpData(rawUrl) {
     host === 'localhost' ||
     host === '127.0.0.1' ||
     host === '::1' ||
+    host.endsWith('.localhost') ||
     host.endsWith('.local') ||
     host.endsWith('.internal')
   ) {
@@ -458,19 +461,36 @@ async function fetchOgpData(rawUrl) {
       throw new Error('内部アドレスへのアクセスは禁止されています。');
     }
   }
+  };
 
   // CVE-2026-111497 (Brotli RCE) 対策:
   // Accept-Encoding から 'br' (Brotli) を除外し、Brotliデコーダーのトリガーを完全に防止
-  const response = await fetch(targetUrl.href, {
-    headers: {
-      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-      'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-      'Accept-Language': 'ja,en-US;q=0.9,en;q=0.8',
-      'Accept-Encoding': 'gzip, deflate'
-    },
-    signal: AbortSignal.timeout(6000),
-    redirect: 'follow'
-  });
+  // リダイレクトは手動で追跡し、各ホップで遷移先を再検査する
+  const MAX_REDIRECTS = 3;
+  let response;
+  for (let hop = 0; ; hop += 1) {
+    assertPublicUrl(targetUrl);
+    response = await fetch(targetUrl.href, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'ja,en-US;q=0.9,en;q=0.8',
+        'Accept-Encoding': 'gzip, deflate'
+      },
+      signal: AbortSignal.timeout(6000),
+      redirect: 'manual'
+    });
+    if (response.status < 300 || response.status >= 400) break;
+    const location = response.headers.get('location');
+    if (!location || hop >= MAX_REDIRECTS) {
+      throw new Error('リダイレクトが多すぎるか、遷移先が不正です。');
+    }
+    try {
+      targetUrl = new URL(location, targetUrl);
+    } catch {
+      throw new Error('リダイレクト先のURLが不正です。');
+    }
+  }
 
   if (!response.ok) {
     throw new Error(`サイトからの応答エラー (ステータス: ${response.status})`);
