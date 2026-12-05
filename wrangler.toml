@@ -2,6 +2,8 @@ name = "stellorbitnet-cms"
 main = "src/worker.js"
 compatibility_date = "2024-04-01"
 compatibility_flags = ["nodejs_compat"]
+# バージョン別プレビュー URL（*-stellorbitnet-cms.*.workers.dev）は Access の保護対象外になりやすいため無効化
+preview_urls = false
 
 [assets]
 directory = "./public"
@@ -10,3 +12,8 @@ directory = "./public"
 GITHUB_OWNER = "stellorbit"
 GITHUB_REPO = "stellorbitnet-ver2"
 GITHUB_BRANCH = "main"
+# Cloudflare Access の JWT 検証（README「Cloudflare Access の設定」参照）。
+# 未設定のあいだ Worker は全リクエストを 503 で拒否する。値はデプロイ前にここへ記入する
+# （ダッシュボードで設定した変数は、デプロイ時に wrangler.toml の内容で上書きされるため）。
+# CF_ACCESS_TEAM_DOMAIN = "<team>.cloudflareaccess.com"
+# CF_ACCESS_AUD = "<Application Audience (AUD) Tag>"
