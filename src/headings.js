@@ -26,16 +26,40 @@ function headingPlainText(inner) {
   return decodeEntities(decoded).trim();
 }
 
-// 画面の「ID一括付与」（autoGenerateHeadingIds）と同じ規則
-function slugifyHeading(text) {
-  return text
-    .toLowerCase()
-    .replace(/[^a-z0-9぀-ゟ゠-ヿ一-龯_-]+/g, '-')
-    .replace(/^-+|-+$/g, '');
+/**
+ * 見出し ID の連番。画面の「ID一括付与」（autoGenerateHeadingIds）と同じ規則。
+ * h1・h2 は section1、h3 は section1-1、h4 は section1-1-1。
+ * 文書順に next を呼ぶ。existingId があればその位置を取り込み、なければ未使用の ID を返す。
+ */
+function createSectionNumberer(usedIds) {
+  const path = [];
+
+  return (depth, existingId) => {
+    const level = Math.max(1, depth - 1);
+    while (path.length < level - 1) path.push(1);
+    path.length = level;
+
+    if (existingId !== null) {
+      const numbers = /^section(\d+(?:-\d+)*)$/.exec(existingId)?.[1].split('-').map(Number);
+      if (numbers?.length === level) path.splice(0, level, ...numbers);
+      else path[level - 1] = (path[level - 1] ?? 0) + 1;
+      return existingId;
+    }
+
+    let number = path[level - 1] ?? 0;
+    let id;
+    do {
+      number += 1;
+      path[level - 1] = number;
+      id = `section${path.join('-')}`;
+    } while (usedIds.has(id));
+    usedIds.add(id);
+    return id;
+  };
 }
 
 /**
- * id のない h2・h3 に、見出し文から作った id を付与する。
+ * id のない h2・h3 に連番の id を付与する。
  * 既存の id、HTML コメント内、文字のない見出しは変更しない。
  */
 export function assignHeadingIds(article) {
@@ -44,32 +68,23 @@ export function assignHeadingIds(article) {
       (match) => match[1] ?? match[2]
     )
   );
-  // 同じ見出しが多くても連番を先頭から探し直さない
-  const nextSuffix = new Map();
-  let position = 0;
+  const numberFor = createSectionNumberer(usedIds);
 
   return article.replace(
     /<!--[\s\S]*?-->|<h([23])(?=[\s/>])([^>]*)>([\s\S]*?)<\/h\1>/g,
     (match, depth, attrs, inner) => {
       if (!depth) return match;
-      position += 1;
 
       const cleanedAttrs = attrs.replace(/\s+id\s*=\s*(?:"\s*"|'\s*')/g, '');
-      if (/(?:^|\s)id\s*=/.test(cleanedAttrs)) return match;
-
-      const text = headingPlainText(inner);
-      if (!text) return match;
-
-      const base = slugifyHeading(text) || `heading-${position}`;
-      let suffix = nextSuffix.get(base) ?? 2;
-      let id = base;
-      while (usedIds.has(id)) {
-        id = `${base}-${suffix}`;
-        suffix += 1;
+      const existing = /(?:^|\s)id\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/.exec(cleanedAttrs);
+      if (existing) {
+        numberFor(Number(depth), existing[1] ?? existing[2] ?? existing[3]);
+        return match;
       }
-      nextSuffix.set(base, suffix);
-      usedIds.add(id);
 
+      if (!headingPlainText(inner)) return match;
+
+      const id = numberFor(Number(depth), null);
       return `<h${depth} id="${id}"${cleanedAttrs}>${inner}</h${depth}>`;
     }
   );

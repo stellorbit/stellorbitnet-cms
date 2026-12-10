@@ -8,6 +8,7 @@ import path from 'node:path';
 import { chromium } from 'playwright';
 import { verifyPublicFeatures, verifyPages, verifyWorker } from './verify-cms-public.mjs';
 import { verifyBlockEditing } from './verify-cms-blocks.mjs';
+import { verifyFeatures } from './verify-cms-features.mjs';
 
 const root = process.cwd();
 // 記事と固定ページは読み取りのみ（保存・アップロードのAPIは模擬する）
@@ -88,7 +89,7 @@ async function verifyServer(base, port, slugs) {
     && (await status('/api/pages/save', bad)) === 400);
   check('画像フォルダ外の削除を拒否', (await status('/api/media/delete', { url: '/images/../images-x/a.png' })) !== 200);
   check('既存slugは読込可', (await status(`/api/posts/article-content?slug=${slugs[0]}`)) === 200);
-  for (const name of ['content', 'paste', 'blocks', 'block-edit']) check(`script配信: ${name}`, (await status(`/cms/${name}.js`)) === 200);
+  for (const name of ['content', 'paste', 'blocks', 'block-edit', 'thumbnail']) check(`script配信: ${name}`, (await status(`/cms/${name}.js`)) === 200);
   check('許可外ファイルは非公開', (await status('/scripts/dev-cms.mjs')) === 404);
   check('127.0.0.1で接続可', (await fetch(`http://127.0.0.1:${port}/api/posts`)).ok);
   const lan = Object.values(os.networkInterfaces()).flat().filter((n) => n.family === 'IPv4' && !n.internal);
@@ -365,6 +366,8 @@ try {
       return route.fulfill({ json: { success: true } });
     }
     if (url.pathname === '/api/posts/update-meta') return route.fulfill({ json: { success: true } });
+    // GitHub への実問い合わせ（取得回数の上限あり）を避ける
+    if (url.pathname === '/api/deploy-status') return route.fulfill({ json: { targets: [] } });
     if (url.pathname === '/api/pages/save') {
       saved.push(route.request().postDataJSON());
       return route.fulfill({ json: { success: true } });
@@ -390,6 +393,7 @@ try {
   await verifySave(page, base, saved);
   await verifyPages({ page, check, base, saved, siteRoot });
   await verifyLayout(page, base, 'forza-horizon-6-ban');
+  await verifyFeatures(check, context, base, 'forza-horizon-6-ban', shotDir);
   check('画面のJavaScriptエラーなし', errors.length === 0, errors.join(' | '));
 } finally {
   await browser.close();

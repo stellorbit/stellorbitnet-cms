@@ -70,8 +70,13 @@
 
     .header-actions {
       display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
       gap: 0.65rem;
       align-items: center;
+    }
+    .header-actions button, .header-actions .btn-link {
+      white-space: nowrap;
     }
 
     button, .btn-link {
@@ -120,14 +125,26 @@
       border-color: #6ee7b7;
     }
 
-    .btn-start-dev {
-      background-color: #fffbeb;
-      color: var(--warning);
-      border-color: #fde68a;
+    .deploy-status {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.4rem;
     }
-    .btn-start-dev:hover {
-      background-color: #fef3c7;
+    .deploy-chip {
+      font-size: 0.75rem;
+      font-weight: 700;
+      padding: 0.2rem 0.55rem;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background-color: var(--bg-card);
+      color: var(--text-muted);
+      text-decoration: none;
+      white-space: nowrap;
     }
+    .deploy-chip[data-state="success"] { background-color: #ecfdf5; border-color: #a7f3d0; color: #166534; }
+    .deploy-chip[data-state="building"], .deploy-chip[data-state="stalled"] { background-color: #fffbeb; border-color: #fde68a; color: #92400e; }
+    .deploy-chip[data-state="failure"] { background-color: #fef2f2; border-color: #fecaca; color: #b91c1c; }
 
     .btn-sm {
       padding: 0.35rem 0.75rem;
@@ -469,7 +486,7 @@
       z-index: 2500 !important;
     }
     /* 記事設定は執筆画面の手前、通知（toast: 2000）の奥に表示する */
-    #edit-modal {
+    #edit-modal, #thumbnail-modal {
       z-index: 1500;
     }
     body.is-standalone-editor .modal-overlay#editor-modal {
@@ -1266,6 +1283,21 @@
     .card-thumbnail-box.drag-active .card-thumbnail-img {
       opacity: 0.45;
     }
+    .modal-overlay.drag-active .file-upload-box {
+      outline: 3px dashed var(--primary);
+      outline-offset: -6px;
+      background-color: #dbeafe;
+    }
+    .btn-paste-thumb {
+      width: 100%;
+      justify-content: center;
+      margin-top: 0.5rem;
+    }
+    .thumb-hint {
+      font-size: 0.8rem;
+      color: var(--text-muted);
+      margin-top: 0.75rem;
+    }
 
     .preview-image-box {
       margin-top: 0.75rem;
@@ -1442,6 +1474,14 @@
         align-items: center;
         gap: 0.35rem;
         flex-shrink: 0;
+      }
+      /* 反映状況が増えても見切れないように折り返す */
+      .editor-header-bottom-row {
+        flex-wrap: wrap;
+      }
+      .editor-header-actions-secondary {
+        flex-wrap: wrap;
+        flex-shrink: 1;
       }
 
       /* Editor Toolbar: 1行横スクロール化で画面高さを圧迫しない */
@@ -1951,11 +1991,8 @@
       📖 <span>stellorbit.net 記事管理CMS</span>
     </div>
     <div class="header-actions">
-      <div id="dev-server-ctrl">
-        <button class="btn-start-dev" onclick="handleStartDevServer()" id="btn-dev-action">
-          🚀 開発サーバーを起動 (4321)
-        </button>
-      </div>
+      <div class="deploy-status" role="status" aria-label="本番への反映状況"></div>
+      <a href="https://stellorbit.net" target="_blank" rel="noopener" class="btn-link btn-preview" title="本番公開サイトを開く">🌐 本番サイト</a>
       <button class="btn-secondary" onclick="triggerFullSync()" title="見出し・データを最新状態に同期">🔄 最新同期</button>
       <button class="btn-secondary" onclick="openMediaManagerModal()" id="btn-media-manager">🖼️ メディア管理</button>
       <button class="btn-secondary" onclick="triggerCheckImages()" title="記事内の画像参照整合性をチェック">🔍 整合性チェック</button>
@@ -1989,9 +2026,6 @@
 
       <div class="controls-bar">
         <input type="text" class="search-input" id="search-input" placeholder="タイトルまたはslugで検索..." oninput="filterPosts()">
-        <div style="font-size: 0.875rem; color: var(--text-muted);" id="status-indicator">
-          🔴 Astro 開発サーバー未起動
-        </div>
       </div>
 
       <div class="posts-grid" id="posts-grid">
@@ -2058,6 +2092,7 @@
             <span id="upload-label-text">📷 クリックして画像を選択、またはドラッグ＆ドロップ</span>
             <input type="file" id="thumbnail-file" accept="image/*" style="display:none;" onchange="handleThumbnailSelect(event)">
           </div>
+          <button type="button" class="btn-secondary btn-sm btn-paste-thumb">📋 クリップボードから貼り付け (Ctrl+V)</button>
           <div class="preview-image-box" id="create-thumb-preview-box">
             <img id="create-thumb-preview-img" src="" alt="サムネイルプレビュー">
           </div>
@@ -2189,6 +2224,7 @@
             <input type="text" class="editor-title-input" id="editor-title-input" title="クリックして記事タイトルを直接変更" placeholder="記事タイトルを入力...">
           </div>
           <div class="editor-header-actions-primary">
+            <button class="btn-secondary btn-sm" id="btn-editor-thumb" onclick="openThumbnailModal()" title="サムネイル画像の追加・変更">🖼️ サムネ</button>
             <button class="btn-secondary btn-sm" id="btn-editor-settings" onclick="openEditModal(activeEditorSlug)" title="記事タイトル、説明、カテゴリ、AI生成マークなどのメタ設定">⚙️ 記事設定</button>
             <button class="btn-secondary btn-sm" id="btn-save-draft" onclick="saveArticleContent()" title="記事を保存 (Ctrl+S)">💾 保存</button>
             <button class="btn-primary btn-sm" id="btn-publish-instant" onclick="publishArticleInstantly()" title="記事を保存して即座に公開ステータスへ移行">🚀 即時公開</button>
@@ -2204,6 +2240,7 @@
           </div>
 
           <div class="editor-header-actions-secondary">
+            <div class="deploy-status" role="status" aria-label="本番への反映状況"></div>
             <span id="editor-pub-status-badge" style="font-size:0.75rem; font-weight:700; padding:0.2rem 0.55rem; border-radius:4px; display:none;"></span>
             <button class="btn-preview btn-sm" id="btn-editor-preview" onclick="openCurrentPostPreview()" title="記事をプレビュー">🌐 プレビュー</button>
           </div>
@@ -2221,7 +2258,7 @@
         </select>
 
         <span style="font-size:0.8rem; color:var(--text-muted); margin-left:0.2rem;">ID:</span>
-        <input type="text" class="tb-input" id="tb-heading-id" placeholder="例: section-1" onchange="applyHeadingIdToSelection()" onkeydown="if (event.key === 'Enter' && !event.isComposing) this.blur()" title="見出し・段落のアンカーID（Enterで反映）">
+        <input type="text" class="tb-input" id="tb-heading-id" placeholder="例: section1-1" onchange="applyHeadingIdToSelection()" onkeydown="if (event.key === 'Enter' && !event.isComposing) this.blur()" title="見出し・段落のアンカーID（Enterで反映）">
 
         <div class="tb-divider"></div>
 
@@ -2286,6 +2323,25 @@
             <button class="btn-secondary btn-sm" onclick="autoGenerateHeadingIds()" title="IDが未設定の見出しに一括でアンカーIDを自動付与">⚡ ID一括付与</button>
           </div>
         </aside>
+      </div>
+    </div>
+  </div>
+
+  <!-- 執筆画面のサムネイル指定 -->
+  <div class="modal-overlay" id="thumbnail-modal">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 class="modal-title">🖼️ サムネイル画像</h2>
+        <button type="button" class="btn-secondary btn-sm" onclick="closeThumbnailModal()">✕</button>
+      </div>
+      <div class="file-upload-box" role="button" tabindex="0" id="editor-thumb-drop" onclick="document.getElementById('editor-thumb-file').click()" onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); this.click(); }">
+        <span>📷 クリックしてファイルを指定、またはドラッグ＆ドロップ</span>
+      </div>
+      <input type="file" id="editor-thumb-file" accept="image/*" style="display:none;" onchange="handleEditorThumbnailSelect(event)">
+      <button type="button" class="btn-secondary btn-sm btn-paste-thumb">📋 クリップボードから貼り付け (Ctrl+V)</button>
+      <p class="thumb-hint" id="editor-thumb-status">画像を指定すると、すぐに登録します</p>
+      <div class="preview-image-box" id="editor-thumb-preview-box">
+        <img id="editor-thumb-preview-img" alt="現在のサムネイル">
       </div>
     </div>
   </div>
@@ -2514,6 +2570,7 @@
   <script src="/cms/paste.js"></script>
   <script src="/cms/blocks.js"></script>
   <script src="/cms/block-edit.js"></script>
+  <script src="/cms/thumbnail.js"></script>
 
   <script>
     var allPosts = [];
@@ -2531,8 +2588,21 @@
     var editorEol = '\n';
     var isSavingArticle = false;
     var loadedPageTitle = '';
-    const DEV_SERVER_BASE = 'http://localhost:4321';
-    var isDevServerRunning = false;
+    const SITE_URL = 'https://stellorbit.net';
+    const DEPLOY_POLL_MS = 20000;
+    const DEPLOY_POLL_LIMIT_MS = 15 * 60 * 1000;
+    const DEPLOY_WAITING_LIMIT_MS = 2 * 60 * 1000;
+    const DEPLOY_LABELS = {
+      success: '✅ 反映済み',
+      building: '⏳ ビルド中',
+      waiting: '… ビルド記録なし',
+      stalled: '⚠️ 15分以上実行中',
+      failure: '❌ ビルド失敗',
+      error: '⚠️ 取得できません'
+    };
+    var deployPollTimer = null;
+    var deployPollStartedAt = 0;
+    var deployRequestSeq = 0;
 
     function escapeHtml(str) {
       if (str === null || str === undefined) return '';
@@ -2546,115 +2616,77 @@
 
     document.getElementById('date').value = new Date().toISOString().slice(0, 10);
 
-    // Astro Dev Server Status & Cloudflare Workers Mode Check
-    async function checkDevServerStatus() {
-      try {
-        const isWorkerEnv = Boolean(
-          window.location.hostname.includes('workers.dev') || 
-          window.location.hostname.includes('pages.dev') ||
-          window.location.hostname.includes('stellorbit.net')
-        );
-
-        const ctrlBox = document.getElementById('dev-server-ctrl');
-        const indicator = document.getElementById('status-indicator');
-
-        if (isWorkerEnv) {
-          // Cloudflare Workers / Remote 環境の場合
-          if (ctrlBox) {
-            ctrlBox.innerHTML = '<a href="https://stellorbit.net" target="_blank" rel="noopener" class="btn-preview" title="本番公開サイトを開く">🌐 本番サイト (stellorbit.net)</a>';
+    // 本番への反映状況（Cloudflare Workers Builds の結果）
+    function renderDeployStatus(items) {
+      document.querySelectorAll('.deploy-status').forEach(function(container) {
+        container.replaceChildren.apply(container, items.map(function(item) {
+          const linked = typeof item.url === 'string' && item.url.startsWith('https://');
+          const chip = document.createElement(linked ? 'a' : 'span');
+          chip.className = 'deploy-chip';
+          chip.dataset.state = item.state;
+          chip.dataset.target = item.key;
+          chip.textContent = item.label + ': ' + (DEPLOY_LABELS[item.state] || item.state);
+          const time = item.completedAt || item.startedAt;
+          chip.title = [item.sha, time ? new Date(time).toLocaleString('ja-JP') : '', item.message || '']
+            .filter(Boolean).join(' / ');
+          if (linked) {
+            chip.href = item.url;
+            chip.target = '_blank';
+            chip.rel = 'noopener';
           }
-          if (indicator) {
-            indicator.textContent = '☁️ Cloudflare Workers モード (本番連携中)';
-            indicator.style.color = '#0e7490';
-            indicator.style.fontWeight = '600';
-          }
-          return;
-        }
-
-        // ローカル開発環境の場合
-        const res = await fetch('/api/dev-server/status');
-        const data = await res.json();
-        isDevServerRunning = Boolean(data.running);
-
-        if (ctrlBox) {
-          if (isDevServerRunning) {
-            ctrlBox.innerHTML = '<a href="' + DEV_SERVER_BASE + '" target="_blank" rel="noopener" class="btn-preview" title="ローカル開発サーバーを開く">🌐 サイト全体を開く (4321)</a>';
-          } else {
-            ctrlBox.innerHTML = '<button class="btn-start-dev" onclick="handleStartDevServer()" id="btn-dev-action">🚀 開発サーバーを起動 (4321)</button>';
-          }
-        }
-
-        if (indicator) {
-          if (isDevServerRunning) {
-            indicator.textContent = '🟢 Astro 開発サーバー動作中 (http://localhost:4321)';
-            indicator.style.color = 'var(--success)';
-          } else {
-            indicator.textContent = '🔴 Astro 開発サーバー未起動';
-            indicator.style.color = 'var(--warning)';
-          }
-        }
-      } catch(e) {
-        console.error('Error checking dev server status:', e);
-      }
+          return chip;
+        }));
+      });
     }
 
-    async function handleStartDevServer() {
-      const btn = document.getElementById('btn-dev-action');
-      if (btn) {
-        btn.disabled = true;
-        btn.textContent = '⏳ 開発サーバーを起動中...';
-      }
-      showToast('⏳ Astro 開発サーバーを起動中...', '🚀');
+    async function pollDeployStatus() {
+      clearTimeout(deployPollTimer);
+      const seq = ++deployRequestSeq;
+      let items;
       try {
-        const res = await fetch('/api/dev-server/start', { method: 'POST' });
+        const res = await fetch('/api/deploy-status');
         const data = await res.json();
-        if (res.ok && data.success) {
-          showToast('✅ 開発サーバーが起動しました！ (http://localhost:4321)', '🟢');
-          await checkDevServerStatus();
-        } else {
-          showToast('❌ 開発サーバーの起動に失敗しました', '⚠️');
-        }
+        if (!res.ok || !Array.isArray(data.targets)) throw new Error(data.error || ('HTTP ' + res.status));
+        items = data.targets;
       } catch (err) {
-        showToast('❌ 起動エラーが発生しました');
+        items = [{ key: 'site', label: '反映状況', state: 'error', message: err.message }];
       }
+      // 後から始めた取得があれば、古い応答は使わない
+      if (seq !== deployRequestSeq) return;
+      renderDeployStatus(items);
+
+      const elapsed = Date.now() - deployPollStartedAt;
+      const pending = items.some(function(item) {
+        return item.state === 'building' || (item.state === 'waiting' && elapsed < DEPLOY_WAITING_LIMIT_MS);
+      });
+      if (pending && elapsed < DEPLOY_POLL_LIMIT_MS) deployPollTimer = setTimeout(pollDeployStatus, DEPLOY_POLL_MS);
     }
 
-    async function handleOpenPreview(targetUrl, slug) {
-      const isWorkerEnv = Boolean(
-        window.location.hostname.includes('workers.dev') || 
-        window.location.hostname.includes('pages.dev') ||
-        window.location.hostname.includes('stellorbit.net')
-      );
+    function refreshDeployStatus(delay) {
+      clearTimeout(deployPollTimer);
+      deployPollStartedAt = Date.now();
+      deployPollTimer = setTimeout(pollDeployStatus, delay || 0);
+    }
 
-      if (isWorkerEnv) {
-        const finalUrl = slug ? ('https://stellorbit.net/posts/' + encodeURIComponent(slug) + '/') : 'https://stellorbit.net';
-        const post = allPosts.find(function(p) { return p && p.slug === slug; });
-        if (post && post.draft) {
-          showToast('ℹ️ 下書き記事のため、本番サイト側には未反映です（公開後に反映されます）', 'ℹ️');
-        }
-        window.open(finalUrl, '_blank');
-        return;
-      }
+    // 保存・公開などの書き込みが成功したら、少し待って反映状況を取り直す
+    const nativeFetch = window.fetch.bind(window);
+    window.fetch = async function(input, init) {
+      const res = await nativeFetch(input, init);
+      if (res.ok && init && init.method === 'POST' && String(input).startsWith('/api/')) refreshDeployStatus(3000);
+      return res;
+    };
 
-      // ローカル環境
-      if (!isDevServerRunning) {
-        showToast('🚀 開発サーバーを自動起動しています...', '⏳');
-        await handleStartDevServer();
+    function handleOpenPreview(slug) {
+      const post = allPosts.find(function(p) { return p && p.slug === slug; });
+      if (post && post.draft) {
+        showToast('ℹ️ 下書き記事のため、本番サイト側には未反映です（公開後に反映されます）', 'ℹ️');
       }
-      window.open(targetUrl, '_blank');
+      window.open(slug ? (SITE_URL + '/posts/' + encodeURIComponent(slug) + '/') : SITE_URL, '_blank');
     }
 
     function openCurrentPostPreview() {
       if (!activeEditorSlug) return;
-      const isWorkerEnv = Boolean(
-        window.location.hostname.includes('workers.dev') || 
-        window.location.hostname.includes('pages.dev') ||
-        window.location.hostname.includes('stellorbit.net')
-      );
-      const previewUrl = isWorkerEnv 
-        ? ('https://stellorbit.net/posts/' + encodeURIComponent(activeEditorSlug) + '/') 
-        : (DEV_SERVER_BASE + '/posts/' + encodeURIComponent(activeEditorSlug));
-      handleOpenPreview(previewUrl, activeEditorSlug);
+      handleOpenPreview(activeEditorSlug);
     }
 
     async function loadPosts(silent) {
@@ -2747,7 +2779,6 @@
           const tagsArr = Array.isArray(post.tags) ? post.tags : [];
           const tagsHtml = tagsArr.map(function(t) { return '<span class="tag-chip">#' + escapeHtml(t) + '</span>'; }).join('');
           const safeSlug = escapeHtml(post.slug);
-          const postPreviewUrl = DEV_SERVER_BASE + '/posts/' + safeSlug;
 
           let thumbHtml = '';
           if (post.hasThumbnail && post.thumbnailFile) {
@@ -2784,7 +2815,7 @@
                 '<span class="post-date">📅 ' + escapeHtml(dateStr) + '</span>' +
                 '<div class="post-actions">' +
                   '<button class="btn-primary btn-sm btn-action-write" data-slug="' + safeSlug + '" title="ポップアップウィンドウで執筆画面を開く">✍️ 記事執筆</button>' +
-                  '<button class="btn-preview btn-sm btn-action-preview" data-slug="' + safeSlug + '" data-url="' + postPreviewUrl + '" title="この記事を表示">🌐 プレビュー</button>' +
+                  '<button class="btn-preview btn-sm btn-action-preview" data-slug="' + safeSlug + '" title="この記事を表示">🌐 プレビュー</button>' +
                   '<button class="btn-secondary btn-sm btn-action-thumb" data-slug="' + safeSlug + '" title="サムネイル画像の追加/変更">' + (post.hasThumbnail ? '🖼️ サムネ' : '＋ サムネ') + '</button>' +
                   '<button class="btn-secondary btn-sm btn-action-edit" data-slug="' + safeSlug + '" title="記事タイトル、説明、カテゴリ、公開日、AI生成マークの編集">⚙️ 記事設定</button>' +
                 '</div>' +
@@ -2821,10 +2852,9 @@
         var btn = e.target.closest('button');
         if (!btn) return;
         var slug = btn.getAttribute('data-slug');
-        var url = btn.getAttribute('data-url');
         
         if (btn.classList.contains('btn-action-preview')) {
-          handleOpenPreview(url, slug);
+          handleOpenPreview(slug);
           return;
         }
         if (!slug) return;
@@ -3518,6 +3548,8 @@
     function updateEditorHeaderStatus(post) {
       const badge = document.getElementById('editor-pub-status-badge');
       const pubBtn = document.getElementById('btn-publish-instant');
+      const thumbBtn = document.getElementById('btn-editor-thumb');
+      if (thumbBtn) thumbBtn.style.display = activeEditorType === 'page' ? 'none' : '';
       if (!badge) return;
 
       if (!post || activeEditorType === 'page') {
@@ -4788,7 +4820,7 @@
       }
       if (e.key === 'Escape') {
         // 子モーダルが開いている場合は優先して閉じる
-        const subModals = ['table-modal', 'code-modal', 'embed-modal', 'media-manager-modal', 'media-picker-modal', 'edit-modal'];
+        const subModals = ['table-modal', 'code-modal', 'embed-modal', 'media-manager-modal', 'media-picker-modal', 'edit-modal', 'thumbnail-modal'];
         let subClosed = false;
         for (const mId of subModals) {
           const el = document.getElementById(mId);
@@ -4831,48 +4863,97 @@
       showToast('⚠️ 対応していないファイルです（JPEG / PNG / WebP / GIF / AVIF の画像を指定してください）', '⚠️');
     }
 
-    // 「サムネ」ボタンと記事カードへのドロップで共通の登録処理
-    function uploadThumbnail(slug, file) {
+    // 一覧の「サムネ」ボタン・記事カードへのドロップ・執筆画面で共通の登録処理
+    async function uploadThumbnail(slug, file) {
       if (!isSupportedThumbnail(file)) {
         showUnsupportedThumbnail();
-        return;
+        return false;
       }
       if (uploadingThumbSlugs.has(slug)) {
         showToast('⏳ この記事のサムネイルは処理中です', 'ℹ️');
-        return;
+        return false;
       }
       uploadingThumbSlugs.add(slug);
 
       showToast('⏳ サムネイル画像を処理中...', 'ℹ️');
-      const reader = new FileReader();
-      reader.onload = async function(evt) {
-        const base64Data = evt.target.result;
-        try {
-          const res = await fetch('/api/posts/upload-thumbnail', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ slug: slug, imageBase64: base64Data })
-          });
-          const data = await res.json();
-          if (res.ok && data.success) {
-            showToast('✅ サムネイル画像を更新・WebP保存しました！', '🖼️');
-            // 画像の差し替えでは記事データが変わらないため、一覧を強制的に再描画する
-            lastRenderedPostsJson = '';
-            await loadPosts();
-          } else {
-            alert('サムネイルの登録に失敗しました: ' + (data.error || '不明なエラー'));
-          }
-        } catch(err) {
-          alert('画像送信エラー: ' + err.message);
-        } finally {
-          uploadingThumbSlugs.delete(slug);
+      try {
+        const base64Data = await window.CmsThumbnail.toWebpDataUrl(file);
+        const res = await fetch('/api/posts/upload-thumbnail', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ slug: slug, imageBase64: base64Data })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          alert('サムネイルの登録に失敗しました: ' + (data.error || '不明なエラー'));
+          return false;
         }
-      };
-      reader.onerror = function() {
+        showToast('✅ サムネイル画像を更新・WebP保存しました！', '🖼️');
+        // 画像の差し替えでは記事データが変わらないため、一覧を強制的に再描画する
+        lastRenderedPostsJson = '';
+        await loadPosts();
+        return true;
+      } catch(err) {
+        alert('サムネイルの登録に失敗しました: ' + err.message);
+        return false;
+      } finally {
         uploadingThumbSlugs.delete(slug);
-        showToast('❌ 画像ファイルを読み込めませんでした', '⚠️');
+      }
+    }
+
+    // 執筆画面のサムネイル指定
+    let editorThumbSlug = null;
+
+    function showEditorThumbPreview(src) {
+      const box = document.getElementById('editor-thumb-preview-box');
+      const img = document.getElementById('editor-thumb-preview-img');
+      if (src) img.src = src;
+      else img.removeAttribute('src');
+      box.style.display = src ? 'block' : 'none';
+    }
+
+    function openThumbnailModal() {
+      if (!activeEditorSlug || activeEditorType === 'page') return;
+      editorThumbSlug = activeEditorSlug;
+      const post = allPosts.find(function(p) { return p && p.slug === editorThumbSlug; });
+      showEditorThumbPreview(post && post.hasThumbnail && post.thumbnailFile
+        ? '/api/thumbnails/' + encodeURIComponent(post.thumbnailFile) + '?t=' + Date.now()
+        : '');
+      document.getElementById('editor-thumb-status').textContent = '画像を指定すると、すぐに登録します';
+      document.getElementById('thumbnail-modal').classList.add('active');
+      // 本文にフォーカスが残ると、貼り付けや入力が記事へ向かう
+      document.getElementById('editor-thumb-drop').focus();
+    }
+
+    function closeThumbnailModal() {
+      document.getElementById('thumbnail-modal').classList.remove('active');
+    }
+
+    async function setEditorThumbnail(file) {
+      const slug = editorThumbSlug;
+      // 登録中の追加指定は、表示を変えずに知らせるだけにする
+      if (uploadingThumbSlugs.has(slug)) {
+        showToast('⏳ この記事のサムネイルは処理中です', 'ℹ️');
+        return;
+      }
+      const status = document.getElementById('editor-thumb-status');
+      status.textContent = '⏳ 登録中...';
+      const ok = await uploadThumbnail(slug, file);
+      // 処理中に別の記事へ切り替わった場合は、表示を書き換えない
+      if (slug !== editorThumbSlug) return;
+      status.textContent = ok ? '✅ 登録しました（' + file.name + '）' : '登録できませんでした。画像を指定し直してください';
+      if (!ok) return;
+      const reader = new FileReader();
+      reader.onload = function(evt) {
+        if (slug === editorThumbSlug) showEditorThumbPreview(evt.target.result);
       };
       reader.readAsDataURL(file);
+    }
+
+    function handleEditorThumbnailSelect(e) {
+      const file = e.target.files[0];
+      e.target.value = '';
+      if (file) setEditorThumbnail(file);
     }
 
     function handleThumbnailSelect(e) {
@@ -4883,28 +4964,28 @@
       setCreateThumbnail(file);
     }
 
-    // 新規作成画面のサムネイル（ファイル選択とドロップで共通）
+    // 変換が終わる前に作成ボタンを押しても取りこぼさないように保持する
+    let createThumbPending = null;
+
+    // 新規作成画面のサムネイル（ファイル選択・ドロップ・貼り付けで共通）
     function setCreateThumbnail(file) {
       if (!isSupportedThumbnail(file)) {
         showUnsupportedThumbnail();
         return;
       }
       const seq = ++createThumbReadSeq;
-      const reader = new FileReader();
-      reader.onload = function(evt) {
-        // 後から指定した画像や、画面の開き直しがあれば古い読み込み結果は捨てる
+      createThumbPending = window.CmsThumbnail.toWebpDataUrl(file).then(function(dataUrl) {
+        // 後から指定した画像や、画面の開き直しがあれば古い変換結果は捨てる
         if (seq !== createThumbReadSeq) return;
-        currentCreateThumbBase64 = evt.target.result;
+        currentCreateThumbBase64 = dataUrl;
         const img = document.getElementById('create-thumb-preview-img');
         const box = document.getElementById('create-thumb-preview-box');
-        img.src = currentCreateThumbBase64;
+        img.src = dataUrl;
         box.style.display = 'block';
         document.getElementById('upload-label-text').textContent = '✅ ' + file.name + ' (選択済み)';
-      };
-      reader.onerror = function() {
-        showToast('❌ 画像ファイルを読み込めませんでした', '⚠️');
-      };
-      reader.readAsDataURL(file);
+      }).catch(function(err) {
+        showToast('❌ ' + err.message, '⚠️');
+      });
     }
 
     function isFileDrag(e) {
@@ -4916,7 +4997,9 @@
       if (!container) return;
 
       function findZone(target) {
-        return target instanceof Element ? target.closest(zoneSelector) : null;
+        // 文字の上では対象がテキストノードになる場合がある
+        const element = target instanceof Element ? target : target && target.parentElement;
+        return element ? element.closest(zoneSelector) : null;
       }
 
       function handleOver(e) {
@@ -4946,8 +5029,21 @@
     }
 
     function bindThumbnailDropZones() {
-      bindFileDropZone(document.getElementById('create-modal'), '.file-upload-box', function(zone, file) {
+      // ダイアログ全体でドロップを受け付ける
+      bindFileDropZone(document.body, '#create-modal', function(zone, file) {
         setCreateThumbnail(file);
+      });
+      bindFileDropZone(document.body, '#thumbnail-modal', function(zone, file) {
+        setEditorThumbnail(file);
+      });
+      window.CmsThumbnail.bindClipboard({
+        targets: function() {
+          const isOpen = function(id) { return document.getElementById(id).classList.contains('active'); };
+          if (isOpen('thumbnail-modal')) return { onFile: setEditorThumbnail };
+          if (isOpen('create-modal')) return { onFile: setCreateThumbnail };
+          return null;
+        },
+        notify: function(message) { showToast(message, '⚠️'); }
       });
 
       bindFileDropZone(document.getElementById('posts-grid'), '.card-thumbnail-box', function(zone, file) {
@@ -5011,6 +5107,7 @@
 
     function openCreateModal() {
       currentCreateThumbBase64 = null;
+      createThumbPending = null;
       createThumbReadSeq++;
       document.getElementById('create-thumb-preview-box').style.display = 'none';
       document.getElementById('upload-label-text').textContent = '📷 クリックして画像を選択、またはドラッグ＆ドロップ';
@@ -5053,6 +5150,7 @@
       const submitBtn = document.getElementById('btn-submit-create');
       submitBtn.disabled = true;
       submitBtn.textContent = '⏳ 生成中...';
+      await createThumbPending;
 
       const payload = {
         title: document.getElementById('title').value,
@@ -5222,6 +5320,7 @@
 
     // 初期化およびURLパラメータ判定 (スタンドアロン/ポップアップモードのチェック)
     async function initCMS() {
+      refreshDeployStatus();
       const urlParams = new URLSearchParams(window.location.search);
       const editorSlug = urlParams.get('editor') || urlParams.get('slug');
       const pageSlug = urlParams.get('page');
@@ -5242,7 +5341,6 @@
       } else {
         await loadPosts();
         loadPages();
-        checkDevServerStatus();
 
         let lastFocusFetchTime = Date.now();
         window.addEventListener('focus', function() { 
@@ -5250,7 +5348,7 @@
           if (Date.now() - lastFocusFetchTime > 60000) {
             lastFocusFetchTime = Date.now();
             loadPosts(true);
-            checkDevServerStatus();
+            refreshDeployStatus();
           }
         });
       }
@@ -5582,18 +5680,36 @@
     // ID未設定の見出しに一括でアンカーIDを自動付与
     function autoGenerateHeadingIds() {
       const canvas = document.getElementById('wysiwyg-canvas');
-      const headings = canvas.querySelectorAll('h1, h2, h3, h4');
+      // 連番の規則は src/headings.js の createSectionNumberer と同じ
+      const usedIds = new Set(Array.from(canvas.querySelectorAll('[id]'), el => el.id));
+      const path = [];
       let count = 0;
-      headings.forEach((h, idx) => {
-        if (!h.id || !h.id.trim()) {
-          const text = (h.textContent || '').trim();
-          const slug = text
-            .toLowerCase()
-            .replace(/[^a-z0-9\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FAF_-]+/g, '-')
-            .replace(/^-+|-+$/g, '') || ('heading-' + (idx + 1));
-          h.id = slug;
-          count++;
+      canvas.querySelectorAll('h1, h2, h3, h4').forEach(h => {
+        const existingId = h.id.trim() ? h.id : null;
+        if (!existingId && !(h.textContent || '').trim()) return;
+
+        const level = Math.max(1, Number(h.tagName.charAt(1)) - 1);
+        while (path.length < level - 1) path.push(1);
+        path.length = level;
+
+        if (existingId) {
+          const found = /^section(\d+(?:-\d+)*)$/.exec(existingId);
+          const numbers = found ? found[1].split('-').map(Number) : [];
+          if (numbers.length === level) path.splice(0, level, ...numbers);
+          else path[level - 1] = (path[level - 1] ?? 0) + 1;
+          return;
         }
+
+        let number = path[level - 1] ?? 0;
+        let id;
+        do {
+          number += 1;
+          path[level - 1] = number;
+          id = 'section' + path.join('-');
+        } while (usedIds.has(id));
+        usedIds.add(id);
+        h.id = id;
+        count++;
       });
       updateTocList();
       showToast('⚡ ' + count + ' 個の見出しにアンカーIDを自動付与しました', '📑');

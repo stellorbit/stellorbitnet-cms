@@ -4,6 +4,7 @@
  */
 
 import { assignHeadingIds, extractHeadings, formatHeadings, replaceHeadings } from './headings.js';
+import { fetchDeployStatus } from './deploy-status.js';
 import { extractProse, replaceProse } from './page-prose.js';
 
 // slug は GitHub 上のファイルパスに使うため、形式を固定する
@@ -590,12 +591,9 @@ export default {
       });
     }
 
-    // 2. Mock Dev server status for Cloudflare Worker mode
-    if (url.pathname === '/api/dev-server/status') {
-      return jsonResponse({ running: false, isWorker: true, port: 4321 });
-    }
-    if (url.pathname === '/api/dev-server/start' && request.method === 'POST') {
-      return jsonResponse({ success: true, message: 'Cloudflare Workerモードでは開発サーバーの起動は不要です' });
+    // 2. 本番への反映状況
+    if (url.pathname === '/api/deploy-status' && request.method === 'GET') {
+      return jsonResponse({ targets: await fetchDeployStatus(env) });
     }
 
     // 3. Serve thumbnails from GitHub (src/assets/post-thumbnails/<file>)

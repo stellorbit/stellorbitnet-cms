@@ -1,10 +1,11 @@
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { execFile, exec, execSync, spawn } from 'node:child_process';
+import { execFile, exec } from 'node:child_process';
 import { promisify } from 'node:util';
 import sharp from 'sharp';
 import { extractProse, replaceProse } from '../src/page-prose.js';
+import { fetchDeployStatus } from '../src/deploy-status.js';
 
 const execFileAsync = promisify(execFile);
 const execAsync = promisify(exec);
@@ -20,14 +21,13 @@ const cmsRoot = path.resolve(import.meta.dirname, '..');
 const DEFAULT_SITE_ROOT = path.resolve(cmsRoot, '../Website-Stellorbit');
 const siteRoot = process.env.WEBSITE_ROOT ? path.resolve(process.env.WEBSITE_ROOT) : DEFAULT_SITE_ROOT;
 const DEFAULT_PORT = Number(process.env.CMS_PORT) || 8322;
-const ASTRO_PORT = 4321;
 const META_PATH = path.join(siteRoot, 'src', 'content', 'astro-posts.ts');
 const HTML_PATH = path.join(cmsRoot, 'scripts', 'dev-cms.html');
 const THUMBNAIL_DIR = path.join(siteRoot, 'src', 'assets', 'post-thumbnails');
 const ARTICLES_DIR = path.join(siteRoot, 'src', 'articles');
 const PUBLIC_IMAGES_DIR = path.join(siteRoot, 'public', 'images', 'posts');
 // 画面から読み込むスクリプト（この一覧以外は配信しない）
-const CMS_SCRIPTS = new Set(['/cms/content.js', '/cms/paste.js', '/cms/blocks.js', '/cms/block-edit.js']);
+const CMS_SCRIPTS = new Set(['/cms/content.js', '/cms/paste.js', '/cms/blocks.js', '/cms/block-edit.js', '/cms/thumbnail.js']);
 // slug はファイル名やコマンド引数に使うため、形式を固定する
 const SAFE_SLUG = /^[a-z0-9]+(?:[-_][a-z0-9]+)*$/;
 const SLUG_ROUTES = new Set([
@@ -57,7 +57,6 @@ function isTrustedRequest(req, port) {
   return !(req.headers['sec-fetch-site'] === 'cross-site' && req.url.startsWith('/api/'));
 }
 
-let astroDevChild = null;
 
 // Helper to open file in editor
 async function openInEditor(filePath) {
@@ -80,65 +79,6 @@ async function openInEditor(filePath) {
   };
 }
 
-// Check if Astro dev server on port 4321 is responding
-function isAstroDevServerRunning() {
-  return new Promise((resolve) => {
-    const req = http.get(`http://localhost:${ASTRO_PORT}`, () => {
-      resolve(true);
-      req.destroy();
-    });
-    req.on('error', () => {
-      resolve(false);
-    });
-    req.setTimeout(1200, () => {
-      req.destroy();
-      resolve(false);
-    });
-  });
-}
-
-// Start Astro Dev Server strictly on port 4321
-async function startAstroDevServer() {
-  const running = await isAstroDevServerRunning();
-  if (running) {
-    return { success: true, message: 'Astro dev server is already running.', port: ASTRO_PORT };
-  }
-
-  const isWin = process.platform === 'win32';
-  const pnpmCmd = isWin ? 'pnpm.cmd' : 'pnpm';
-  
-  astroDevChild = spawn(pnpmCmd, ['run', 'dev', '--port', String(ASTRO_PORT)], {
-    cwd: siteRoot,
-    stdio: 'ignore',
-    shell: false,
-    detached: false
-  });
-
-  astroDevChild.on('error', (err) => {
-    console.error('Failed to start astro dev process:', err);
-  });
-
-  for (let i = 0; i < 20; i++) {
-    await new Promise(r => setTimeout(r, 600));
-    if (await isAstroDevServerRunning()) {
-      return { success: true, port: ASTRO_PORT };
-    }
-  }
-
-  return { success: true, port: ASTRO_PORT, starting: true };
-}
-
-// Stop Astro dev server if started by CMS
-function stopAstroDevServer() {
-  if (astroDevChild) {
-    try {
-      astroDevChild.kill();
-    } catch {
-      // Ignore
-    }
-    astroDevChild = null;
-  }
-}
 
 
 // Check if thumbnail image file exists for a slug
@@ -807,12 +747,9 @@ const server = http.createServer(async (req, res) => {
 
   // Health check API
   if (method === 'GET' && url.pathname === '/api/health') {
-    const astroRunning = await isAstroDevServerRunning();
     return sendJSON({
       status: 'ok',
       cmsPort: Number(process.env.CMS_PORT) || 8322,
-      astroRunning,
-      astroPort: ASTRO_PORT,
       uptime: process.uptime()
     });
   }
@@ -828,15 +765,8 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  // Dev server management APIs
-  if (method === 'GET' && url.pathname === '/api/dev-server/status') {
-    const running = await isAstroDevServerRunning();
-    return sendJSON({ running, port: ASTRO_PORT });
-  }
-
-  if (method === 'POST' && url.pathname === '/api/dev-server/start') {
-    const result = await startAstroDevServer();
-    return sendJSON(result);
+  if (method === 'GET' && url.pathname === '/api/deploy-status') {
+    return sendJSON({ targets: await fetchDeployStatus(process.env) });
   }
 
   // OGP fetch API for Link Cards
@@ -1284,10 +1214,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   res.writeHead(404, { 'Content-Type': 'text/plain' });
   res.end('Not Found');
 });
-
-// Clean up child process on exit
-process.on('SIGINT', () => { stopAstroDevServer(); process.exit(); });
-process.on('SIGTERM', () => { stopAstroDevServer(); process.exit(); });
 
 // 外部（LAN）からは接続させず、このPCからの接続のみ受け付ける
 const ipv6Server = http.createServer((req, res) => server.emit('request', req, res));
