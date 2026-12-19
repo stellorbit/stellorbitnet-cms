@@ -15,11 +15,11 @@
     "test:phase2": "node ./scripts/verify-phase2-editor.mjs"
   },
   "dependencies": {
-    "sharp": "^0.35.5"
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
-    "playwright": "^1.63.0",
-    "wrangler": "^4.152.0"
+    "playwright": "^1.66.1",
+    "wrangler": "^4.176.0"
   },
   "overrides": {
     "undici": ">=7.30.1"
