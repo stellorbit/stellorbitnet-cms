@@ -6,6 +6,7 @@
 import { assignHeadingIds, extractHeadings, formatHeadings, replaceHeadings } from './headings.js';
 import { fetchDeployStatus } from './deploy-status.js';
 import { extractProse, replaceProse } from './page-prose.js';
+import { applyUpdatedDate } from './updated-date.js';
 
 // slug は GitHub 上のファイルパスに使うため、形式を固定する
 const SAFE_SLUG = /^[a-z0-9]+(?:[-_][a-z0-9]+)*$/;
@@ -902,6 +903,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             const titleMatch = entryText.match(/title:\s*['"]([\s\S]*?)['"],\r?\n/);
             const descMatch = entryText.match(/description:\s*['"]([\s\S]*?)['"],\r?\n/);
             const pubDateMatch = entryText.match(/pubDate:\s*new Date\(['"]([^'"]+)['"]\)/);
+            const updatedDateMatch = entryText.match(/updatedDate:\s*new Date\(['"]([^'"]+)['"]\)/);
             const tagsMatch = entryText.match(/tags:\s*\[([\s\S]*?)\]/);
             const catMatch = entryText.match(/categories:\s*\[([\s\S]*?)\]/);
             const draftMatch = entryText.match(/draft:\s*true/);
@@ -925,6 +927,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               title: titleMatch ? titleMatch[1] : String(slug || ''),
               description: descMatch ? descMatch[1] : '',
               pubDate: pubDateMatch ? pubDateMatch[1] : '',
+              updatedDate: updatedDateMatch ? updatedDateMatch[1] : '',
               tags: tagsMatch ? parseList(tagsMatch[1]) : [],
               categories: catMatch ? parseList(catMatch[1]) : [],
               draft: Boolean(draftMatch),
@@ -1102,6 +1105,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           }
           if (body.date !== undefined) {
             entry = entry.replace(/pubDate:\s*new Date\(['"]([^'"]+)['"]\)/, `pubDate: new Date(${JSON.stringify(body.date)})`);
+          }
+          // 公開日の置換後に処理し、今回指定された公開日と比較する
+          if (body.updatedDate !== undefined) {
+            const updated = applyUpdatedDate(entry, body.updatedDate);
+            if (updated.error) return errorResponse(updated.error, 400);
+            entry = updated.entry;
           }
           if (body.tags !== undefined) {
             const tagArr = Array.isArray(body.tags) ? body.tags : body.tags.split(',').map(t=>t.trim()).filter(Boolean);

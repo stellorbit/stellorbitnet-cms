@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import sharp from 'sharp';
 import { extractProse, replaceProse } from '../src/page-prose.js';
 import { fetchDeployStatus } from '../src/deploy-status.js';
+import { applyUpdatedDate } from '../src/updated-date.js';
 
 const execFileAsync = promisify(execFile);
 const execAsync = promisify(exec);
@@ -115,6 +116,7 @@ async function getPosts() {
       const titleMatch = entryText.match(/title:\s*['"]([\s\S]*?)['"],\r?\n/);
       const descMatch = entryText.match(/description:\s*['"]([\s\S]*?)['"],\r?\n/);
       const pubDateMatch = entryText.match(/pubDate:\s*new Date\(['"]([^'"]+)['"]\)/);
+      const updatedDateMatch = entryText.match(/updatedDate:\s*new Date\(['"]([^'"]+)['"]\)/);
       const tagsMatch = entryText.match(/tags:\s*\[([\s\S]*?)\]/);
       const catMatch = entryText.match(/categories:\s*\[([\s\S]*?)\]/);
       const draftMatch = entryText.match(/draft:\s*true/);
@@ -134,6 +136,7 @@ async function getPosts() {
         title: titleMatch ? titleMatch[1] : String(slug || ''),
         description: descMatch ? descMatch[1] : '',
         pubDate: pubDateMatch ? pubDateMatch[1] : '',
+        updatedDate: updatedDateMatch ? updatedDateMatch[1] : '',
         tags: tagsMatch ? parseList(tagsMatch[1]) : [],
         categories: catMatch ? parseList(catMatch[1]) : [],
         draft: Boolean(draftMatch),
@@ -258,6 +261,12 @@ async function updatePostMeta(slug, newData) {
   }
   if (newData.date !== undefined) {
     entry = entry.replace(/pubDate:\s*new Date\(['"]([^'"]+)['"]\)/, `pubDate: new Date(${JSON.stringify(newData.date)})`);
+  }
+  // 公開日の置換後に処理し、今回指定された公開日と比較する
+  if (newData.updatedDate !== undefined) {
+    const updated = applyUpdatedDate(entry, newData.updatedDate);
+    if (updated.error) throw Object.assign(new Error(updated.error), { status: 400 });
+    entry = updated.entry;
   }
   if (newData.tags !== undefined) {
     const tagArr = Array.isArray(newData.tags) ? newData.tags : newData.tags.split(',').map(t=>t.trim()).filter(Boolean);
@@ -1156,7 +1165,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       await updatePostMeta(body.slug, body);
       return sendJSON({ success: true });
     } catch (err) {
-      return sendJSON({ error: err.message }, 500);
+      return sendJSON({ error: err.message }, err.status || 500);
     }
   }
 

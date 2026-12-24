@@ -2190,12 +2190,18 @@
             <label class="form-label">公開日</label>
             <input type="date" class="form-control" id="edit-date">
           </div>
-          <div class="form-group" style="display:flex; align-items:flex-end;">
-            <label class="checkbox-group" style="padding-bottom: 0.6rem;">
-              <input type="checkbox" id="edit-publish">
-              <span>公開状態にする（チェックを外すと下書き）</span>
-            </label>
+          <div class="form-group">
+            <label class="form-label" for="edit-updated-date">更新日（任意）</label>
+            <input type="date" class="form-control" id="edit-updated-date">
+            <div class="slug-hint">空欄にすると記事に更新日を表示しません</div>
           </div>
+        </div>
+
+        <div class="form-group">
+          <label class="checkbox-group">
+            <input type="checkbox" id="edit-publish">
+            <span>公開状態にする（チェックを外すと下書き）</span>
+          </label>
         </div>
 
         <div class="form-group" style="margin-top: 0.5rem;">
@@ -5133,6 +5139,9 @@
       const dateInput = document.getElementById('edit-date');
       if (dateInput) dateInput.value = dateVal;
 
+      const updatedDateInput = document.getElementById('edit-updated-date');
+      if (updatedDateInput) updatedDateInput.value = String(post.updatedDate || '').slice(0, 10);
+
       const editPubCb = document.getElementById('edit-publish');
       if (editPubCb) editPubCb.checked = !post.draft;
 
@@ -5202,6 +5211,7 @@
       const isAi = document.getElementById('edit-is-ai') ? document.getElementById('edit-is-ai').checked : false;
       const dateVal = document.getElementById('edit-date') ? document.getElementById('edit-date').value : undefined;
       const titleVal = document.getElementById('edit-title').value;
+      const updatedDateVal = document.getElementById('edit-updated-date') ? document.getElementById('edit-updated-date').value : undefined;
 
       const payload = {
         slug: slug,
@@ -5210,6 +5220,7 @@
         categories: document.getElementById('edit-category').value,
         tags: document.getElementById('edit-tag').value,
         date: dateVal,
+        updatedDate: updatedDateVal,
         draft: !isPublish,
         isAiGenerated: isAi
       };
@@ -5236,7 +5247,8 @@
             if (updatedPost) updateEditorHeaderStatus(updatedPost);
           }
         } else {
-          showToast('❌ メタデータ保存に失敗しました');
+          const data = await res.json().catch(function() { return {}; });
+          showToast('❌ メタデータ保存に失敗しました' + (data.error ? ': ' + data.error : ''));
         }
       } catch (err) {
         showToast('❌ エラーが発生しました');
