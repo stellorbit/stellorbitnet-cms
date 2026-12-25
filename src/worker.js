@@ -7,6 +7,9 @@ import { assignHeadingIds, extractHeadings, formatHeadings, replaceHeadings } fr
 import { fetchDeployStatus } from './deploy-status.js';
 import { extractProse, replaceProse } from './page-prose.js';
 import { applyUpdatedDate } from './updated-date.js';
+import { CATEGORIES_PATH, parseCategoryParents, serializeCategoryParents, validateCategoryParents } from './categories.js';
+import { PROFILE_PATH, parseProfile, serializeProfile, validateProfile } from './profile.js';
+import { POSTS_META_PATH, buildDeletion, isReferenceSource } from './delete-post.js';
 
 // slug は GitHub 上のファイルパスに使うため、形式を固定する
 const SAFE_SLUG = /^[a-z0-9]+(?:[-_][a-z0-9]+)*$/;
@@ -18,6 +21,8 @@ const SLUG_ROUTES = new Set([
   '/api/posts/update-meta',
   '/api/posts/toggle-ai',
   '/api/posts/toggle-draft',
+  '/api/posts/delete-plan',
+  '/api/posts/delete',
 ]);
 
 // CMS自身の画面以外（別サイト）からの呼び出しを拒否する
@@ -139,6 +144,11 @@ async function commitMultipleFiles(files, commitMessage, env, baseSha) {
   // 3. Create blobs for each file
   const treeItems = [];
   for (const f of files) {
+    // sha: null を指定したパスは削除される
+    if (f.delete) {
+      treeItems.push({ path: f.path, mode: '100644', type: 'blob', sha: null });
+      continue;
+    }
     const isBase64 = f.encoding === 'base64';
     const blobRes = await callGitHub(`/git/blobs`, env, {
       method: 'POST',
@@ -240,6 +250,57 @@ async function putGitHubFile(filePath, content, message, sha, env, isBase64 = fa
     throw new Error(`GitHub commit error (${res.status}): ${await res.text()}`);
   }
   return await res.json();
+}
+
+// テキストファイルを保存する。内容が同じ場合はコミットしない
+async function saveGitHubText(filePath, content, message, env) {
+  const current = await getGitHubFile(filePath, env);
+  if (current && current.content === content) return;
+  await putGitHubFile(filePath, content, message, current?.sha, env);
+}
+
+// 複数ファイルの中身を1回の通信でまとめて読む（Workerの外部通信数の上限を超えないため）
+const GRAPHQL_BATCH_SIZE = 100;
+
+async function readGitHubTexts(paths, ref, env) {
+  const token = env.GITHUB_PAT || env.GITHUB_TOKEN || env.PAT || env.GITHUB_ACCESS_TOKEN;
+  const variables = { owner: env.GITHUB_OWNER || 'stellorbit', repo: env.GITHUB_REPO || 'stellorbitnet-ver2' };
+  const results = [];
+  for (let start = 0; start < paths.length; start += GRAPHQL_BATCH_SIZE) {
+    const batch = paths.slice(start, start + GRAPHQL_BATCH_SIZE);
+    const fields = batch
+      .map((filePath, i) => `f${i}: object(expression: ${JSON.stringify(`${ref}:${filePath}`)}) { ... on Blob { text isTruncated } }`)
+      .join(' ');
+    const res = await fetch('https://api.github.com/graphql', {
+      method: 'POST',
+      headers: { 'User-Agent': 'stellorbit-cms-worker', 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        query: `query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) { ${fields} } }`,
+        variables,
+      }),
+    });
+    if (!res.ok) throw new Error(`GitHub GraphQL error (${res.status}): ${await res.text()}`);
+    const data = await res.json();
+    if (data.errors) throw new Error(`GitHub GraphQL error: ${data.errors.map((e) => e.message).join(' / ')}`);
+    batch.forEach((filePath, i) => {
+      const blob = data.data?.repository?.[`f${i}`];
+      // 参照の確認漏れがあると使用中の画像まで消すため、読めないファイルがあれば中止する
+      if (typeof blob?.text !== 'string' || blob.isTruncated) throw new Error(`参照の確認ができないファイルがあります: ${filePath}`);
+      results.push({ path: filePath, text: blob.text });
+    });
+  }
+  return results;
+}
+
+async function planPostDeletion(slug, env) {
+  const headSha = await getBranchHeadSha(env);
+  const treeRes = await callGitHub(`/git/trees/${headSha}?recursive=1`, env);
+  if (!treeRes.ok) throw new Error(`Failed to fetch git tree: ${await treeRes.text()}`);
+  const tree = await treeRes.json();
+  if (tree.truncated) throw new Error('ファイル一覧を取得しきれないため、削除を中止しました');
+  const allPaths = tree.tree.filter((item) => item.type === 'blob').map((item) => item.path);
+  const sources = await readGitHubTexts(allPaths.filter(isReferenceSource), headSha, env);
+  return { headSha, ...buildDeletion({ slug, allPaths, sources, findEntryRange }) };
 }
 
 // Single file DELETE helper
@@ -1342,6 +1403,52 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           const fileData = await fileRes.json();
           const result = await deleteGitHubFile(filePath, `cms: delete media ${filePath}`, fileData.sha, env);
           return jsonResponse({ success: true, deletedPath: body.url, result });
+        }
+
+        // カテゴリの親子関係
+        if (url.pathname === '/api/categories' && request.method === 'GET') {
+          const file = await getGitHubFile(CATEGORIES_PATH, env);
+          return jsonResponse({ parents: parseCategoryParents(file?.content) });
+        }
+        if (url.pathname === '/api/categories' && request.method === 'POST') {
+          const body = await request.json();
+          const result = validateCategoryParents(body?.parents);
+          if (result.error) return errorResponse(result.error, 400);
+          await saveGitHubText(CATEGORIES_PATH, serializeCategoryParents(result.parents), 'cms: update categories', env);
+          return jsonResponse({ success: true, parents: result.parents });
+        }
+
+        // サイドバーのプロフィール
+        if (url.pathname === '/api/profile' && request.method === 'GET') {
+          const file = await getGitHubFile(PROFILE_PATH, env);
+          return jsonResponse(parseProfile(file?.content));
+        }
+        if (url.pathname === '/api/profile' && request.method === 'POST') {
+          const result = validateProfile(await request.json());
+          if (result.error) return errorResponse(result.error, 400);
+          await saveGitHubText(PROFILE_PATH, serializeProfile(result.profile), 'cms: update profile', env);
+          return jsonResponse({ success: true, ...result.profile });
+        }
+
+        // 下書き記事の削除（対象の確認）
+        if (url.pathname === '/api/posts/delete-plan' && request.method === 'GET') {
+          const plan = await planPostDeletion(url.searchParams.get('slug'), env);
+          if (plan.error) return errorResponse(plan.error, plan.status);
+          return jsonResponse({ files: plan.files, keptImages: plan.keptImages, linkedFrom: plan.linkedFrom });
+        }
+
+        // 下書き記事の削除（一覧の項目とファイルを1回のコミットで消す）
+        if (url.pathname === '/api/posts/delete' && request.method === 'POST') {
+          const body = await request.json();
+          if (body.confirmSlug !== body.slug) return errorResponse('確認のslugが一致しません', 400);
+          const plan = await planPostDeletion(body.slug, env);
+          if (plan.error) return errorResponse(plan.error, plan.status);
+          const changes = [
+            { path: POSTS_META_PATH, content: plan.metaText },
+            ...plan.files.map((filePath) => ({ path: filePath, delete: true })),
+          ];
+          await commitMultipleFiles(changes, `cms: delete post ${body.slug}`, env, plan.headSha);
+          return jsonResponse({ success: true, deleted: plan.files });
         }
 
         return errorResponse('API Not Found: ' + url.pathname, 404);

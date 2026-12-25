@@ -7,6 +7,9 @@ import sharp from 'sharp';
 import { extractProse, replaceProse } from '../src/page-prose.js';
 import { fetchDeployStatus } from '../src/deploy-status.js';
 import { applyUpdatedDate } from '../src/updated-date.js';
+import { CATEGORIES_PATH, parseCategoryParents, serializeCategoryParents, validateCategoryParents } from '../src/categories.js';
+import { PROFILE_PATH, parseProfile, serializeProfile, validateProfile } from '../src/profile.js';
+import { POSTS_META_PATH, buildDeletion, isReferenceSource } from '../src/delete-post.js';
 
 const execFileAsync = promisify(execFile);
 const execAsync = promisify(exec);
@@ -28,7 +31,7 @@ const THUMBNAIL_DIR = path.join(siteRoot, 'src', 'assets', 'post-thumbnails');
 const ARTICLES_DIR = path.join(siteRoot, 'src', 'articles');
 const PUBLIC_IMAGES_DIR = path.join(siteRoot, 'public', 'images', 'posts');
 // 画面から読み込むスクリプト（この一覧以外は配信しない）
-const CMS_SCRIPTS = new Set(['/cms/content.js', '/cms/paste.js', '/cms/blocks.js', '/cms/block-edit.js', '/cms/thumbnail.js']);
+const CMS_SCRIPTS = new Set(['/cms/content.js', '/cms/paste.js', '/cms/blocks.js', '/cms/block-edit.js', '/cms/thumbnail.js', '/cms/manage.js']);
 // slug はファイル名やコマンド引数に使うため、形式を固定する
 const SAFE_SLUG = /^[a-z0-9]+(?:[-_][a-z0-9]+)*$/;
 const SLUG_ROUTES = new Set([
@@ -40,6 +43,8 @@ const SLUG_ROUTES = new Set([
   '/api/posts/update-meta',
   '/api/posts/toggle-ai',
   '/api/posts/toggle-draft',
+  '/api/posts/delete-plan',
+  '/api/posts/delete',
   '/api/posts/open',
   '/api/pages/content',
   '/api/pages/save',
@@ -156,6 +161,39 @@ async function getPosts() {
   } catch (err) {
     console.error('Error reading posts:', err);
     return [];
+  }
+}
+
+// 削除の確認に使う、サイト内のファイル一覧（siteRoot からの /区切り）
+async function listSiteFiles(dir) {
+  let entries;
+  try {
+    entries = await fs.readdir(path.join(siteRoot, dir), { withFileTypes: true });
+  } catch (err) {
+    if (err.code === 'ENOENT') return [];
+    throw err;
+  }
+  const nested = await Promise.all(entries.map((entry) => {
+    const relative = `${dir}/${entry.name}`;
+    return entry.isDirectory() ? listSiteFiles(relative) : [relative];
+  }));
+  return nested.flat();
+}
+
+async function planPostDeletion(slug) {
+  const allPaths = [...await listSiteFiles('src'), ...await listSiteFiles('public')];
+  const sources = await Promise.all(allPaths.filter(isReferenceSource).map(async (filePath) => (
+    { path: filePath, text: await fs.readFile(path.join(siteRoot, filePath), 'utf8') }
+  )));
+  return buildDeletion({ slug, allPaths, sources, findEntryRange });
+}
+
+async function readSiteText(filePath) {
+  try {
+    return await fs.readFile(path.join(siteRoot, filePath), 'utf8');
+  } catch (err) {
+    if (err.code === 'ENOENT') return null;
+    throw err;
   }
 }
 
@@ -1215,6 +1253,57 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const scriptPath = path.join(cmsRoot, 'scripts', 'check-image-references.mjs');
       const { stdout } = await execFileAsync('node', [scriptPath], { cwd: siteRoot });
       return sendJSON({ success: true, output: stdout });
+    } catch (err) {
+      return sendJSON({ error: err.message }, 500);
+    }
+  }
+
+  // カテゴリの親子関係とプロフィール
+  if (url.pathname === '/api/categories' || url.pathname === '/api/profile') {
+    const isCategories = url.pathname === '/api/categories';
+    const filePath = isCategories ? CATEGORIES_PATH : PROFILE_PATH;
+    try {
+      if (method === 'GET') {
+        const text = await readSiteText(filePath);
+        return sendJSON(isCategories ? { parents: parseCategoryParents(text) } : parseProfile(text));
+      }
+      if (method === 'POST') {
+        const body = await getBody();
+        const result = isCategories ? validateCategoryParents(body?.parents) : validateProfile(body);
+        if (result.error) return sendJSON({ error: result.error }, 400);
+        const text = isCategories ? serializeCategoryParents(result.parents) : serializeProfile(result.profile);
+        await fs.writeFile(path.join(siteRoot, filePath), text, 'utf8');
+        return sendJSON({ success: true, ...(isCategories ? { parents: result.parents } : result.profile) });
+      }
+    } catch (err) {
+      return sendJSON({ error: err.message }, 500);
+    }
+  }
+
+  // 下書き記事の削除
+  if (method === 'GET' && url.pathname === '/api/posts/delete-plan') {
+    try {
+      const plan = await planPostDeletion(url.searchParams.get('slug'));
+      if (plan.error) return sendJSON({ error: plan.error }, plan.status);
+      return sendJSON({ files: plan.files, keptImages: plan.keptImages, linkedFrom: plan.linkedFrom });
+    } catch (err) {
+      return sendJSON({ error: err.message }, 500);
+    }
+  }
+
+  if (method === 'POST' && url.pathname === '/api/posts/delete') {
+    try {
+      const body = await getBody();
+      if (body.confirmSlug !== body.slug) return sendJSON({ error: '確認のslugが一致しません' }, 400);
+      const plan = await planPostDeletion(body.slug);
+      if (plan.error) return sendJSON({ error: plan.error }, plan.status);
+      await fs.writeFile(path.join(siteRoot, POSTS_META_PATH), plan.metaText, 'utf8');
+      for (const filePath of plan.files) {
+        await fs.rm(path.join(siteRoot, filePath), { force: true });
+      }
+      // 画像フォルダは空になった場合だけ消える
+      await fs.rmdir(path.join(PUBLIC_IMAGES_DIR, body.slug)).catch(() => {});
+      return sendJSON({ success: true, deleted: plan.files });
     } catch (err) {
       return sendJSON({ error: err.message }, 500);
     }

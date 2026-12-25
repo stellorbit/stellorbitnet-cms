@@ -410,6 +410,28 @@
       flex-wrap: wrap;
     }
 
+    /* カテゴリ管理・プロフィール・記事削除 */
+    #category-modal, #profile-modal, #delete-modal { padding: 1rem; }
+    .manage-note { font-size: 0.85rem; color: var(--text-muted); margin-bottom: 1rem; line-height: 1.6; }
+    .manage-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 0.75rem;
+      align-items: center;
+      padding: 0.4rem 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .manage-name { font-weight: 600; overflow-wrap: anywhere; }
+    .manage-name small { display: block; font-weight: 400; color: var(--text-muted); }
+    .manage-inline { display: flex; gap: 0.5rem; }
+    .manage-inline .form-control { min-width: 0; flex: 1; }
+    .manage-inline button { white-space: nowrap; }
+    .manage-actions { display: flex; justify-content: flex-end; gap: 0.6rem; margin-top: 1.25rem; }
+    .manage-list { margin-bottom: 1rem; font-size: 0.85rem; }
+    .manage-list ul { margin: 0.35rem 0 0; padding-left: 1.2rem; max-height: 12rem; overflow-y: auto; overflow-wrap: anywhere; }
+    .manage-list.is-warning { color: var(--danger); }
+    .btn-danger-action { color: var(--danger); }
+
     /* Modals */
     .modal-overlay {
       position: fixed;
@@ -1996,6 +2018,8 @@
       <button class="btn-secondary" onclick="triggerFullSync()" title="見出し・データを最新状態に同期">🔄 最新同期</button>
       <button class="btn-secondary" onclick="openMediaManagerModal()" id="btn-media-manager">🖼️ メディア管理</button>
       <button class="btn-secondary" onclick="triggerCheckImages()" title="記事内の画像参照整合性をチェック">🔍 整合性チェック</button>
+      <button class="btn-secondary" onclick="openCategoryModal()">カテゴリ管理</button>
+      <button class="btn-secondary" onclick="openProfileModal()">プロフィール</button>
       <button class="btn-primary" onclick="openCreateModal()">✨ 新規記事を作成</button>
     </div>
   </header>
@@ -2044,6 +2068,76 @@
       </div>
     </div>
   </main>
+
+  <!-- カテゴリ管理 -->
+  <div class="modal-overlay" id="category-modal">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 class="modal-title">カテゴリ管理</h2>
+        <button type="button" class="btn-secondary btn-sm" onclick="closeManageModal('category-modal')" aria-label="閉じる">✕</button>
+      </div>
+      <p class="manage-note">親カテゴリを選ぶと、そのカテゴリは子カテゴリになります（階層は2段まで）。親カテゴリのページには、子の記事も表示されます。</p>
+      <div id="category-rows"></div>
+      <div class="form-group" style="margin-top: 1.25rem;">
+        <label class="form-label" for="category-new-parent">新しい親カテゴリを追加（子を1つ以上割り当てると保存されます）</label>
+        <div class="manage-inline">
+          <input type="text" class="form-control" id="category-new-parent" maxlength="50" placeholder="例: 音楽" onkeydown="if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); addParentCategory(); }">
+          <button type="button" class="btn-secondary" onclick="addParentCategory()">追加</button>
+        </div>
+      </div>
+      <div class="manage-actions">
+        <button type="button" class="btn-secondary" onclick="closeManageModal('category-modal')">キャンセル</button>
+        <button type="button" class="btn-primary" id="category-save" onclick="saveCategories()">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- プロフィール編集 -->
+  <div class="modal-overlay" id="profile-modal">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 class="modal-title">プロフィール編集</h2>
+        <button type="button" class="btn-secondary btn-sm" onclick="closeManageModal('profile-modal')" aria-label="閉じる">✕</button>
+      </div>
+      <p class="manage-note">サイトのサイドバーに表示される内容です。保存後、数分で反映されます。</p>
+      <form onsubmit="saveProfile(event)">
+        <div class="form-group">
+          <label class="form-label" for="profile-name">名前</label>
+          <input type="text" class="form-control" id="profile-name" required maxlength="50">
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="profile-text">紹介文（300文字まで。改行できます）</label>
+          <textarea class="form-control" id="profile-text" rows="6" maxlength="300"></textarea>
+        </div>
+        <div class="manage-actions">
+          <button type="button" class="btn-secondary" onclick="closeManageModal('profile-modal')">キャンセル</button>
+          <button type="submit" class="btn-primary" id="profile-save">保存</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 下書き記事の削除 -->
+  <div class="modal-overlay" id="delete-modal">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 class="modal-title">記事の削除</h2>
+        <button type="button" class="btn-secondary btn-sm" onclick="closeManageModal('delete-modal')" aria-label="閉じる">✕</button>
+      </div>
+      <p class="manage-note"><strong id="delete-title"></strong><br>削除したファイルは、CMSからは元に戻せません（Gitの履歴には残ります）。</p>
+      <div id="delete-plan"></div>
+      <form onsubmit="runDeletePost(event)">
+        <div class="form-group">
+          <label class="form-label" for="delete-confirm">確認のため「<span id="delete-slug-label"></span>」と入力してください</label>
+          <input type="text" class="form-control" id="delete-confirm" autocomplete="off" oninput="updateDeleteButton()">
+        </div>
+        <div class="manage-actions">
+          <button type="button" class="btn-secondary" onclick="closeManageModal('delete-modal')">キャンセル</button>
+          <button type="submit" class="btn-secondary btn-danger-action" id="delete-run" disabled>削除する</button>
+        </div>
+      </form>
+    </div>
+  </div>
 
   <!-- Create Post Modal -->
   <div class="modal-overlay" id="create-modal">
@@ -2577,6 +2671,7 @@
   <script src="/cms/blocks.js"></script>
   <script src="/cms/block-edit.js"></script>
   <script src="/cms/thumbnail.js"></script>
+  <script src="/cms/manage.js"></script>
 
   <script>
     var allPosts = [];
@@ -2824,6 +2919,7 @@
                   '<button class="btn-preview btn-sm btn-action-preview" data-slug="' + safeSlug + '" title="この記事を表示">🌐 プレビュー</button>' +
                   '<button class="btn-secondary btn-sm btn-action-thumb" data-slug="' + safeSlug + '" title="サムネイル画像の追加/変更">' + (post.hasThumbnail ? '🖼️ サムネ' : '＋ サムネ') + '</button>' +
                   '<button class="btn-secondary btn-sm btn-action-edit" data-slug="' + safeSlug + '" title="記事タイトル、説明、カテゴリ、公開日、AI生成マークの編集">⚙️ 記事設定</button>' +
+                  (post.draft ? '<button class="btn-secondary btn-sm btn-danger-action btn-action-delete" data-slug="' + safeSlug + '" title="この下書き記事を削除">削除</button>' : '') +
                 '</div>' +
               '</div>' +
             '</div>' +
@@ -2866,6 +2962,7 @@
         if (!slug) return;
         if (btn.classList.contains('btn-action-write')) openArticleEditorWindow(slug);
         if (btn.classList.contains('btn-action-edit')) openEditModal(slug);
+        if (btn.classList.contains('btn-action-delete')) openDeleteModal(slug);
         if (btn.classList.contains('btn-action-thumb')) triggerUploadForSlug(slug);
       };
     }
