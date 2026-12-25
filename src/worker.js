@@ -7,6 +7,7 @@ import { assignHeadingIds, extractHeadings, formatHeadings, replaceHeadings } fr
 import { fetchDeployStatus } from './deploy-status.js';
 import { extractProse, replaceProse } from './page-prose.js';
 import { applyUpdatedDate } from './updated-date.js';
+import { extractInlineImages } from './inline-images.js';
 import { CATEGORIES_PATH, parseCategoryParents, serializeCategoryParents, validateCategoryParents } from './categories.js';
 import { PROFILE_PATH, parseProfile, serializeProfile, validateProfile } from './profile.js';
 import { POSTS_META_PATH, buildDeletion, isReferenceSource } from './delete-post.js';
@@ -1127,9 +1128,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             return errorResponse('Missing slug or content', 400);
           }
 
-          const content = assignHeadingIds(String(body.content));
+          // 埋め込まれた画像はファイルに分け、本文と同じコミットで追加する
+          const extracted = await extractInlineImages(body.slug, assignHeadingIds(String(body.content)));
+          if (extracted.error) return errorResponse(extracted.error, 400);
+          const { content } = extracted;
           const filesToCommit = [
             { path: `src/articles/${body.slug}.astro`, content, encoding: 'utf-8' },
+            ...extracted.images.map((image) => ({ path: image.path, content: image.base64, encoding: 'base64' })),
           ];
 
           // 目次の読み込みとコミットを同じ基準コミットにそろえる

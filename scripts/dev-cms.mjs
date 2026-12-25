@@ -7,6 +7,7 @@ import sharp from 'sharp';
 import { extractProse, replaceProse } from '../src/page-prose.js';
 import { fetchDeployStatus } from '../src/deploy-status.js';
 import { applyUpdatedDate } from '../src/updated-date.js';
+import { extractInlineImages } from '../src/inline-images.js';
 import { CATEGORIES_PATH, parseCategoryParents, serializeCategoryParents, validateCategoryParents } from '../src/categories.js';
 import { PROFILE_PATH, parseProfile, serializeProfile, validateProfile } from '../src/profile.js';
 import { POSTS_META_PATH, buildDeletion, isReferenceSource } from '../src/delete-post.js';
@@ -1117,7 +1118,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       }
 
       const articlePath = path.join(ARTICLES_DIR, `${body.slug}.astro`);
-      await fs.writeFile(articlePath, body.content, 'utf8');
+      // 埋め込まれた画像はファイルに分けてから本文を保存する
+      const extracted = await extractInlineImages(body.slug, String(body.content));
+      if (extracted.error) return sendJSON({ error: extracted.error }, 400);
+      for (const image of extracted.images) {
+        const imagePath = path.join(siteRoot, image.path);
+        await fs.mkdir(path.dirname(imagePath), { recursive: true });
+        await fs.writeFile(imagePath, Buffer.from(image.base64, 'base64'));
+      }
+      await fs.writeFile(articlePath, extracted.content, 'utf8');
 
       // Sync headings automatically
       try {
