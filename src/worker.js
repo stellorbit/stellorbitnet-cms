@@ -97,6 +97,12 @@ async function getGitHubFile(filePath, env, ref) {
     throw new Error(`GitHub API error (${res.status}) on ${filePath}: ${errText}`);
   }
   const data = await res.json();
+  // 1MBを超えるファイルは本文が空で返る。空のまま扱うと保存で内容が消えるため、同じ版(sha)の全文を読み直す
+  if (data.encoding !== 'base64') {
+    const raw = await callGitHub(`/git/blobs/${data.sha}`, env, { raw: true });
+    if (!raw.ok) throw new Error(`GitHub API error (${raw.status}) on ${filePath}: ${await raw.text()}`);
+    return { content: await raw.text(), sha: data.sha };
+  }
   const content = atob(data.content.replace(/\n/g, ''));
   const bytes = Uint8Array.from(content, c => c.charCodeAt(0));
   const decoded = new TextDecoder('utf-8').decode(bytes);
@@ -282,12 +288,18 @@ async function readGitHubTexts(paths, ref, env) {
     if (!res.ok) throw new Error(`GitHub GraphQL error (${res.status}): ${await res.text()}`);
     const data = await res.json();
     if (data.errors) throw new Error(`GitHub GraphQL error: ${data.errors.map((e) => e.message).join(' / ')}`);
-    batch.forEach((filePath, i) => {
+    for (const [i, filePath] of batch.entries()) {
       const blob = data.data?.repository?.[`f${i}`];
+      let content = blob?.text;
+      // GraphQLは約512KBを超える本文を途中で切るため、そのファイルだけ個別に全文を読み直す
+      if (blob?.isTruncated) {
+        const raw = await callGitHub(`/contents/${filePath}?ref=${ref}`, env, { raw: true });
+        content = raw.ok ? await raw.text() : undefined;
+      }
       // 参照の確認漏れがあると使用中の画像まで消すため、読めないファイルがあれば中止する
-      if (typeof blob?.text !== 'string' || blob.isTruncated) throw new Error(`参照の確認ができないファイルがあります: ${filePath}`);
-      results.push({ path: filePath, text: blob.text });
-    });
+      if (typeof content !== 'string') throw new Error(`参照の確認ができないファイルがあります: ${filePath}`);
+      results.push({ path: filePath, text: content });
+    }
   }
   return results;
 }
